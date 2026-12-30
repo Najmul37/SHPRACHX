@@ -1,0 +1,6 @@
+{
+  "name": "SprachX",
+  "description": "Learn German vocabulary through an easy spaced repetition system with English and Bangla translations, inspired by Duolingo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
