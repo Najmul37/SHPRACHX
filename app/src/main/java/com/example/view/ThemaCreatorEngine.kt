@@ -107,12 +107,14 @@ object ThemaCreatorEngine {
     fun hasDuplicateThemaNameInLevel(
         allThemas: List<ThemaEntity>,
         level: String,
-        themaName: String
+        themaName: String,
+        excludeThemaId: String? = null
     ): Boolean {
         val normalizedTarget = SmartDuplicateEngine.normalizeCasePreservingGerman(themaName)
         if (normalizedTarget.isEmpty()) return false
         return allThemas.any { thema ->
             !thema.isDeleted &&
+                thema.themaId != excludeThemaId &&
                 thema.cefrLevel.equals(level.trim(), ignoreCase = true) &&
                 SmartDuplicateEngine.normalizeCasePreservingGerman(thema.themaName) == normalizedTarget
         }
@@ -130,5 +132,55 @@ object ThemaCreatorEngine {
                 "A Thema named \"$trimmed\" already exists in Level ${level.uppercase()}."
             else -> null
         }
+    }
+
+    fun validateThemaNameForRename(
+        allThemas: List<ThemaEntity>,
+        themaToRename: ThemaEntity,
+        newName: String
+    ): String? {
+        val trimmed = newName.trim()
+        return when {
+            trimmed.isEmpty() -> "Please enter a Thema name."
+            hasDuplicateThemaNameInLevel(
+                allThemas = allThemas,
+                level = themaToRename.cefrLevel,
+                themaName = trimmed,
+                excludeThemaId = themaToRename.themaId
+            ) -> "A Thema named \"$trimmed\" already exists in Level ${themaToRename.cefrLevel.uppercase()}."
+            else -> null
+        }
+    }
+
+    /**
+     * Case-insensitive, NFC-normalized search across a Thema's name and number
+     * (matches e.g. "lit", "literature", "2", "02", or "thema 02").
+     */
+    fun matchesThemaSearchQuery(thema: ThemaEntity, rawQuery: String): Boolean {
+        val q = normalizeSearchQuery(rawQuery)
+        if (q.isEmpty()) return true
+        val normalizedName = normalizeSearchQuery(thema.themaName)
+        val rawNum = thema.themaNumber.toString()
+        val paddedNum = rawNum.padStart(2, '0')
+        val labeledNum = "thema $paddedNum"
+        val labeledRaw = "thema $rawNum"
+        return normalizedName.contains(q) ||
+            rawNum == q ||
+            paddedNum.contains(q) ||
+            labeledNum.contains(q) ||
+            labeledRaw.contains(q)
+    }
+
+    /**
+     * Computes the next consecutive per-Level display number (01, 02, 03, ...)
+     * based strictly on active (non-deleted) Themen in [level].
+     */
+    fun computeNextThemaNumber(allThemas: List<ThemaEntity>, level: String): Int {
+        val cleanLevel = level.trim()
+        if (cleanLevel.isEmpty()) return 1
+        val activeCount = allThemas.count {
+            !it.isDeleted && it.cefrLevel.equals(cleanLevel, ignoreCase = true)
+        }
+        return activeCount + 1
     }
 }

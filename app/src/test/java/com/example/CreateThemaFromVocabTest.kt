@@ -507,14 +507,20 @@ class CreateThemaFromVocabTest {
         awaitCondition { r2 != null }
         assertEquals(2, r2!!.createdThema!!.themaNumber)
 
-        // Delete Thema 01 safely, then create third A2 Thema -> must be Thema 03 (monotonic)
+        // Delete Thema 01 safely -> remaining A2 Thema B shifts to 01 with same stable ID, next becomes 02
         vm.deleteThemaSafely(r1!!.createdThema!!)
-        awaitCondition { vm.allThemas.value.none { it.themaId == r1!!.createdThema!!.themaId } }
+        awaitCondition {
+            vm.allThemas.value.none { it.themaId == r1!!.createdThema!!.themaId } &&
+                vm.allThemas.value.firstOrNull { it.themaId == r2!!.createdThema!!.themaId }?.themaNumber == 1
+        }
+        val shiftedB = vm.allThemas.value.first { it.themaId == r2!!.createdThema!!.themaId }
+        assertEquals(1, shiftedB.themaNumber)
+        assertEquals(r2!!.createdThema!!.themaId, shiftedB.themaId)
 
         var r3: CreateThemaResult? = null
         vm.createThemaFromExistingVocabulary("A2", "A2 Thema C", setOf(12)) { r3 = it }
         awaitCondition { r3 != null }
-        assertEquals(3, r3!!.createdThema!!.themaNumber)
+        assertEquals(2, r3!!.createdThema!!.themaNumber)
 
         // First B1 Thema -> Thema 01
         var b1Res: CreateThemaResult? = null

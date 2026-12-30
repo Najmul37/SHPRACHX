@@ -44,6 +44,12 @@ interface VocabularyDao {
     @Query("UPDATE vocabulary SET isLearned = 0, nextReviewTimestamp = 0, difficultyRating = '', isConfused = 0, easyStreak = 0, isArchived = 0")
     suspend fun resetAllProgress()
 
+    @Query("UPDATE vocabulary SET themaName = :newName WHERE themaId = :themaId")
+    suspend fun updateThemaName(themaId: String, newName: String)
+
+    @Query("UPDATE vocabulary SET themaNumber = :newNumber WHERE themaId = :themaId")
+    suspend fun updateThemaNumber(themaId: String, newNumber: Int)
+
     @Query("UPDATE vocabulary SET themaId = '', themaName = '', themaNumber = 0 WHERE themaId = :themaId")
     suspend fun clearThemaMetadata(themaId: String)
 

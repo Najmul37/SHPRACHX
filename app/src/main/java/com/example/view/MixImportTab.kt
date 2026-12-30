@@ -64,7 +64,7 @@ fun LazyListScope.mixImportSection(
         !it.isDeleted && it.cefrLevel.equals(selectedLevel, ignoreCase = true)
     }.sortedBy { it.themaNumber }
 
-    val nextThemaNumber = (activeLevelThemas.maxOfOrNull { it.themaNumber } ?: 0) + 1
+    val nextThemaNumber = ThemaCreatorEngine.computeNextThemaNumber(allThemas, selectedLevel)
     val selectedExistingThema = activeLevelThemas.firstOrNull { it.themaId == targetExistingThemaId }
 
     item(key = "mix_input_card") {

@@ -64,6 +64,12 @@ data class CreateThemaResult(
     val invalidatedIds: Set<Int> = emptySet()
 )
 
+data class RenameThemaResult(
+    val success: Boolean,
+    val updatedThema: ThemaEntity? = null,
+    val errorMessage: String? = null
+)
+
 class GermanLingoViewModel(application: Application) : AndroidViewModel(application) {
 
     val firebaseService = FirebaseService(application)
@@ -292,7 +298,8 @@ class GermanLingoViewModel(application: Application) : AndroidViewModel(applicat
             database.folderDao(),
             database.noteDao(),
             database.themaDao(),
-            database.vocabThemaLinkDao()
+            database.vocabThemaLinkDao(),
+            database
         )
 
         allDailyActivity = repository.allDailyActivity
@@ -1973,64 +1980,56 @@ class GermanLingoViewModel(application: Application) : AndroidViewModel(applicat
         if (vocabs.isEmpty()) return
 
         viewModelScope.launch(Dispatchers.IO) {
-            val targetThema = if (!targetExistingThemaId.isNullOrBlank()) {
-                val existing = repository.getThemaById(targetExistingThemaId)
-                if (existing != null && !existing.isDeleted && existing.cefrLevel.equals(cleanLevel, ignoreCase = true)) {
-                    existing
+            val targetThema = smartMixMutex.withLock {
+                val resolvedThema = if (!targetExistingThemaId.isNullOrBlank()) {
+                    val existing = repository.getThemaById(targetExistingThemaId)
+                    if (existing != null && !existing.isDeleted && existing.cefrLevel.equals(cleanLevel, ignoreCase = true)) {
+                        existing
+                    } else {
+                        repository.createThemaWithNextNumber(cleanLevel, cleanThemaName)
+                    }
                 } else {
-                    val nextNum = repository.getMaxThemaNumberForLevel(cleanLevel) + 1
-                    ThemaEntity(
-                        themaId = java.util.UUID.randomUUID().toString(),
-                        cefrLevel = cleanLevel,
-                        themaNumber = nextNum,
-                        themaName = cleanThemaName
-                    ).also { repository.insertThema(it) }
+                    repository.createThemaWithNextNumber(cleanLevel, cleanThemaName)
                 }
-            } else {
-                val nextNum = repository.getMaxThemaNumberForLevel(cleanLevel) + 1
-                ThemaEntity(
-                    themaId = java.util.UUID.randomUUID().toString(),
-                    cefrLevel = cleanLevel,
-                    themaNumber = nextNum,
-                    themaName = cleanThemaName
-                ).also { repository.insertThema(it) }
-            }
 
-            val levelCode = when (cleanLevel) {
-                "A1" -> 1
-                "A2" -> 2
-                "B1" -> 3
-                "B2" -> 4
-                "C1" -> 5
-                else -> 1
-            }
+                val levelCode = when (cleanLevel) {
+                    "A1" -> 1
+                    "A2" -> 2
+                    "B1" -> 3
+                    "B2" -> 4
+                    "C1" -> 5
+                    else -> 1
+                }
 
-            val processed = vocabs.map { vocab ->
-                val withThema = vocab.copy(
-                    cefrLevel = cleanLevel,
-                    levelCode = levelCode,
-                    topic = cleanThemaName,
-                    themaId = targetThema.themaId,
-                    themaName = targetThema.themaName,
-                    themaNumber = targetThema.themaNumber,
-                    isImported = true
-                )
-                withThema.copy(validationError = validateVocabulary(withThema))
-            }
+                val processed = vocabs.map { vocab ->
+                    val withThema = vocab.copy(
+                        cefrLevel = cleanLevel,
+                        levelCode = levelCode,
+                        topic = cleanThemaName,
+                        themaId = resolvedThema.themaId,
+                        themaName = resolvedThema.themaName,
+                        themaNumber = resolvedThema.themaNumber,
+                        isImported = true
+                    )
+                    withThema.copy(validationError = validateVocabulary(withThema))
+                }
 
-            val insertedIds = repository.insertVocabularyReturningIds(processed)
-            val nowTs = System.currentTimeMillis()
-            val linkRows = processed.zip(insertedIds).map { (_, newId) ->
-                VocabThemaLinkEntity(
-                    vocabId = newId.toInt(),
-                    themaId = targetThema.themaId,
-                    cefrLevel = targetThema.cefrLevel,
-                    themaNumber = targetThema.themaNumber,
-                    themaName = targetThema.themaName,
-                    createdAt = nowTs
-                )
+                val insertedIds = repository.insertVocabularyReturningIds(processed)
+                val nowTs = System.currentTimeMillis()
+                val linkRows = processed.zip(insertedIds).map { (_, newId) ->
+                    VocabThemaLinkEntity(
+                        vocabId = newId.toInt(),
+                        themaId = resolvedThema.themaId,
+                        cefrLevel = resolvedThema.cefrLevel,
+                        themaNumber = resolvedThema.themaNumber,
+                        themaName = resolvedThema.themaName,
+                        createdAt = nowTs
+                    )
+                }
+                repository.insertVocabThemaLinks(linkRows)
+                resolvedThema
             }
-            repository.insertVocabThemaLinks(linkRows)
+            val processedSize = vocabs.size
             triggerFirebaseSync()
 
             // Update daily activity and active learning streak identically to existing importer
@@ -2055,7 +2054,7 @@ class GermanLingoViewModel(application: Application) : AndroidViewModel(applicat
                 )
                 val currentActivity = repository.getDailyActivity(todayStr)
                 repository.saveDailyActivity(
-                    currentActivity.copy(wordsLearned = currentActivity.wordsLearned + processed.size)
+                    currentActivity.copy(wordsLearned = currentActivity.wordsLearned + processedSize)
                 )
             } catch (e: java.lang.Exception) {
                 e.printStackTrace()
@@ -2109,22 +2108,10 @@ class GermanLingoViewModel(application: Application) : AndroidViewModel(applicat
                         if (existing != null && !existing.isDeleted && existing.cefrLevel.equals(cleanLevel, ignoreCase = true)) {
                             existing
                         } else {
-                            val nextNum = repository.getMaxThemaNumberForLevel(cleanLevel) + 1
-                            ThemaEntity(
-                                themaId = java.util.UUID.randomUUID().toString(),
-                                cefrLevel = cleanLevel,
-                                themaNumber = nextNum,
-                                themaName = cleanThemaName
-                            ).also { repository.insertThema(it) }
+                            repository.createThemaWithNextNumber(cleanLevel, cleanThemaName)
                         }
                     } else {
-                        val nextNum = repository.getMaxThemaNumberForLevel(cleanLevel) + 1
-                        ThemaEntity(
-                            themaId = java.util.UUID.randomUUID().toString(),
-                            cefrLevel = cleanLevel,
-                            themaNumber = nextNum,
-                            themaName = cleanThemaName
-                        ).also { repository.insertThema(it) }
+                        repository.createThemaWithNextNumber(cleanLevel, cleanThemaName)
                     }
                 } else null
 
@@ -2465,17 +2452,12 @@ class GermanLingoViewModel(application: Application) : AndroidViewModel(applicat
                     )
                 }
 
-                val nextNum = repository.getMaxThemaNumberForLevel(cleanLevel) + 1
                 val nowTs = System.currentTimeMillis()
-                val newThema = ThemaEntity(
-                    themaId = java.util.UUID.randomUUID().toString(),
-                    cefrLevel = cleanLevel,
-                    themaNumber = nextNum,
+                val newThema = repository.createThemaWithNextNumber(
+                    level = cleanLevel,
                     themaName = cleanThemaName,
                     createdAt = nowTs
                 )
-
-                repository.insertThema(newThema)
 
                 val linksToInsert = mutableListOf<VocabThemaLinkEntity>()
                 for (vocab in verifiedRecords) {
@@ -2514,11 +2496,68 @@ class GermanLingoViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     /**
+     * Safely renames an existing Thema without changing its themaId, cefrLevel, themaNumber,
+     * or vocabulary relationships. Validates uniqueness within the same Level.
+     */
+    fun renameThemaSafely(
+        thema: ThemaEntity,
+        newName: String,
+        onCompleted: ((RenameThemaResult) -> Unit)? = null
+    ) {
+        val cleanName = newName.trim()
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = smartMixMutex.withLock {
+                val liveThema = repository.getThemaById(thema.themaId)
+                if (liveThema == null || liveThema.isDeleted) {
+                    return@withLock RenameThemaResult(
+                        success = false,
+                        errorMessage = "This Thema no longer exists."
+                    )
+                }
+
+                val allDbThemas = repository.getThemasDirect()
+                val validationError = ThemaCreatorEngine.validateThemaNameForRename(
+                    allThemas = allDbThemas,
+                    themaToRename = liveThema,
+                    newName = cleanName
+                )
+                if (validationError != null) {
+                    return@withLock RenameThemaResult(
+                        success = false,
+                        errorMessage = validationError
+                    )
+                }
+
+                if (liveThema.themaName == cleanName) {
+                    return@withLock RenameThemaResult(
+                        success = true,
+                        updatedThema = liveThema
+                    )
+                }
+
+                repository.renameThemaSafely(liveThema.themaId, cleanName)
+                triggerFirebaseSync()
+
+                RenameThemaResult(
+                    success = true,
+                    updatedThema = liveThema.copy(themaName = cleanName)
+                )
+            }
+
+            withContext(Dispatchers.Main) {
+                onCompleted?.invoke(result)
+            }
+        }
+    }
+
+    /**
      * Safely deletes a Thema grouping while preserving all vocabulary words and Learned Vocabulary sequence.
      */
     fun deleteThemaSafely(thema: ThemaEntity) {
         viewModelScope.launch(Dispatchers.IO) {
-            repository.deleteThemaSafely(thema.themaId)
+            smartMixMutex.withLock {
+                repository.deleteThemaSafely(thema.themaId)
+            }
             triggerFirebaseSync()
         }
     }
@@ -4412,6 +4451,12 @@ class GermanLingoViewModel(application: Application) : AndroidViewModel(applicat
             }
             if (remappedLinks.isNotEmpty()) {
                 repository.insertVocabThemaLinks(remappedLinks)
+            }
+
+            // Ensure restored per-Level Thema numbering has no gaps or duplicates
+            val restoredLevels = activeThemasById.values.map { it.cefrLevel.trim().uppercase() }.distinct()
+            for (lvl in restoredLevels) {
+                repository.renumberActiveThemasForLevel(lvl)
             }
 
             // Restore Practice Sessions If Exists

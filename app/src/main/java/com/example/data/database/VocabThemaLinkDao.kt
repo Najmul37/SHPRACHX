@@ -32,6 +32,12 @@ interface VocabThemaLinkDao {
     @Query("DELETE FROM vocab_thema_links WHERE vocabId = :vocabId")
     suspend fun deleteLinksForVocab(vocabId: Int)
 
+    @Query("UPDATE vocab_thema_links SET themaName = :newName WHERE themaId = :themaId")
+    suspend fun updateThemaNameForLinks(themaId: String, newName: String)
+
+    @Query("UPDATE vocab_thema_links SET themaNumber = :newNumber WHERE themaId = :themaId")
+    suspend fun updateThemaNumberForLinks(themaId: String, newNumber: Int)
+
     @Query("DELETE FROM vocab_thema_links WHERE themaId = :themaId")
     suspend fun deleteLinksForThema(themaId: String)
 

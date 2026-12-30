@@ -350,7 +350,7 @@ class MixImportAndTopicPracticeTest {
         assertEquals("", korbAfter.themaId)
         assertEquals(0, korbAfter.themaNumber)
 
-        // Next Thema added to A1 increments monotonically to 03
+        // Remaining active A1 Thema shifts from 02 -> 01; next Thema created in A1 becomes 02
         val sampleA1Gesundheit = MixImportParser.parseAndValidate(
             rawText = "WORD: gesund | EN: healthy | BN: সুস্থ | TYPE: Adjective",
             selectedLevel = "A1",
@@ -360,8 +360,12 @@ class MixImportAndTopicPracticeTest {
         vm.saveMixImportBatch("A1", "Gesundheit", sampleA1Gesundheit)
         awaitCondition { vm.allThemas.value.any { it.themaName == "Gesundheit" } }
 
-        val a1T3 = vm.allThemas.value.first { it.themaName == "Gesundheit" }
-        assertEquals(3, a1T3.themaNumber)
+        val remainingSorted = vm.allThemas.value
+            .filter { it.cefrLevel.equals("A1", true) }
+            .sortedBy { it.themaNumber }
+        assertEquals(listOf(1, 2), remainingSorted.map { it.themaNumber })
+        val a1TNew = vm.allThemas.value.first { it.themaName == "Gesundheit" }
+        assertEquals(2, a1TNew.themaNumber)
     }
 
     @Test

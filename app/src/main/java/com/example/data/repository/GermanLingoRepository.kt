@@ -19,6 +19,8 @@ import com.example.data.database.FolderDao
 import com.example.data.database.FolderEntity
 import com.example.data.database.NoteDao
 import com.example.data.database.NoteEntity
+import androidx.room.withTransaction
+import com.example.data.database.AppDatabase
 import com.example.data.database.ThemaDao
 import com.example.data.database.ThemaEntity
 import com.example.data.database.VocabThemaLinkDao
@@ -35,8 +37,13 @@ class GermanLingoRepository(
     private val folderDao: FolderDao,
     private val noteDao: NoteDao,
     private val themaDao: ThemaDao? = null,
-    private val vocabThemaLinkDao: VocabThemaLinkDao? = null
+    private val vocabThemaLinkDao: VocabThemaLinkDao? = null,
+    private val database: AppDatabase? = null
 ) {
+    private suspend fun <T> runInTransaction(block: suspend () -> T): T {
+        val db = database
+        return if (db != null) db.withTransaction { block() } else block()
+    }
     val allVocabulary: Flow<List<VocabularyEntity>> = vocabularyDao.getAllVocabularyFlow()
 
     val allConnectors: Flow<List<ConnectorEntity>> = connectorDao.getAllConnectors()
@@ -93,6 +100,69 @@ class GermanLingoRepository(
     suspend fun getMaxThemaNumberForLevel(level: String): Int =
         themaDao?.getMaxThemaNumberForLevel(level) ?: 0
 
+    /**
+     * Deterministically renumbers all active (non-deleted) Themen belonging strictly to [level]
+     * so display numbers are always consecutive starting at 1 (01, 02, 03, ...).
+     * Never changes themaId, cefrLevel, themaName, createdAt, or vocabulary relationships.
+     */
+    suspend fun renumberActiveThemasForLevel(level: String): List<ThemaEntity> {
+        val dao = themaDao ?: return emptyList()
+        val cleanLevel = level.trim().uppercase()
+        if (cleanLevel.isEmpty()) return emptyList()
+
+        return runInTransaction {
+            renumberActiveThemasForLevelInTx(dao, cleanLevel)
+        }
+    }
+
+    private suspend fun renumberActiveThemasForLevelInTx(
+        dao: ThemaDao,
+        cleanLevel: String
+    ): List<ThemaEntity> {
+        val activeThemas = dao.getActiveThemasForLevel(cleanLevel)
+        val result = ArrayList<ThemaEntity>(activeThemas.size)
+        activeThemas.forEachIndexed { index, thema ->
+            val expectedNumber = index + 1
+            if (thema.themaNumber != expectedNumber) {
+                dao.updateThemaNumber(thema.themaId, expectedNumber)
+                vocabThemaLinkDao?.updateThemaNumberForLinks(thema.themaId, expectedNumber)
+                vocabularyDao.updateThemaNumber(thema.themaId, expectedNumber)
+                result.add(thema.copy(themaNumber = expectedNumber))
+            } else {
+                result.add(thema)
+            }
+        }
+        return result
+    }
+
+    /**
+     * Atomically compacts any existing gaps in [level], assigns the next consecutive display number,
+     * and inserts a new Thema with a stable UUID themaId.
+     */
+    suspend fun createThemaWithNextNumber(
+        level: String,
+        themaName: String,
+        createdAt: Long = System.currentTimeMillis()
+    ): ThemaEntity {
+        val dao = themaDao
+        val cleanLevel = level.trim().uppercase().ifEmpty { "A1" }
+        val cleanName = themaName.trim().ifEmpty { "General Mix" }
+
+        return runInTransaction {
+            val active = if (dao != null) renumberActiveThemasForLevelInTx(dao, cleanLevel) else emptyList()
+            val nextNum = active.size + 1
+            val created = ThemaEntity(
+                themaId = java.util.UUID.randomUUID().toString(),
+                cefrLevel = cleanLevel,
+                themaNumber = nextNum,
+                themaName = cleanName,
+                createdAt = createdAt
+            )
+            dao?.insertThema(created)
+            created
+        }
+    }
+
     suspend fun getThemaById(themaId: String): ThemaEntity? =
         themaDao?.getThemaById(themaId)
 
@@ -110,26 +180,45 @@ class GermanLingoRepository(
     }
 
     suspend fun deleteThemaSafely(themaId: String) {
-        val linkedEntries = vocabThemaLinkDao?.getLinksForThema(themaId) ?: emptyList()
-        vocabThemaLinkDao?.deleteLinksForThema(themaId)
-        vocabularyDao.clearThemaMetadata(themaId)
-        themaDao?.softDeleteThema(themaId)
+        runInTransaction {
+            val dao = themaDao
+            val targetThema = dao?.getThemaById(themaId)
+            val linkedEntries = vocabThemaLinkDao?.getLinksForThema(themaId) ?: emptyList()
 
-        // If any linked word still belongs to another active Thema, promote its remaining primary link metadata
-        for (entry in linkedEntries) {
-            val remaining = vocabThemaLinkDao?.getLinksForVocab(entry.vocabId)?.firstOrNull()
-            if (remaining != null) {
-                val vocab = vocabularyDao.getVocabularyById(entry.vocabId)
-                if (vocab != null && !vocab.isDeleted && vocab.themaId.isBlank()) {
-                    vocabularyDao.updateWord(
-                        vocab.copy(
-                            themaId = remaining.themaId,
-                            themaName = remaining.themaName,
-                            themaNumber = remaining.themaNumber
+            vocabThemaLinkDao?.deleteLinksForThema(themaId)
+            vocabularyDao.clearThemaMetadata(themaId)
+            dao?.softDeleteThema(themaId)
+
+            // If any linked word still belongs to another active Thema, promote its remaining primary link metadata
+            for (entry in linkedEntries) {
+                val remaining = vocabThemaLinkDao?.getLinksForVocab(entry.vocabId)?.firstOrNull()
+                if (remaining != null) {
+                    val vocab = vocabularyDao.getVocabularyById(entry.vocabId)
+                    if (vocab != null && !vocab.isDeleted && vocab.themaId.isBlank()) {
+                        vocabularyDao.updateWord(
+                            vocab.copy(
+                                themaId = remaining.themaId,
+                                themaName = remaining.themaName,
+                                themaNumber = remaining.themaNumber
+                            )
                         )
-                    )
+                    }
                 }
             }
+
+            // Renumber ONLY the CEFR level containing the deleted Thema, keeping themaIds & vocab links intact
+            val affectedLevel = targetThema?.cefrLevel?.trim()?.uppercase()
+            if (dao != null && !affectedLevel.isNullOrEmpty()) {
+                renumberActiveThemasForLevelInTx(dao, affectedLevel)
+            }
+        }
+    }
+
+    suspend fun renameThemaSafely(themaId: String, newName: String) {
+        runInTransaction {
+            themaDao?.updateThemaName(themaId, newName)
+            vocabThemaLinkDao?.updateThemaNameForLinks(themaId, newName)
+            vocabularyDao.updateThemaName(themaId, newName)
         }
     }
 

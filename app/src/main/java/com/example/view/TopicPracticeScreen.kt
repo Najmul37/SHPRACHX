@@ -55,8 +55,10 @@ fun TopicPracticeScreen(
     var otherSubtypeModes by remember { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
     var isShuffle by remember { mutableStateOf(false) }
 
-    // Safe Thema deletion dialog state
-    var themaToDelete by remember { mutableStateOf<ThemaEntity?>(null) }
+    // Compact Thema selector sheet & Edit / Delete dialog state
+    var showThemaSelectorSheet by remember { mutableStateOf(false) }
+    var themaToEdit by remember { mutableStateOf<ThemaWithCount?>(null) }
+    var themaToDelete by remember { mutableStateOf<ThemaWithCount?>(null) }
 
     // Active session state
     var sessionQueue by remember { mutableStateOf<List<TopicQuestionItem>>(emptyList()) }
@@ -275,7 +277,7 @@ fun TopicPracticeScreen(
                             }
                         }
 
-                        // Step 2: Select Thema (Strict per-level list)
+                        // Step 2: Compact Select Thema (scales cleanly to 30–50+ Themen)
                         Card(
                             colors = CardDefaults.cardColors(containerColor = if (isDark) DuoDarkCard else DuoSoftGray),
                             shape = RoundedCornerShape(18.dp),
@@ -285,21 +287,36 @@ fun TopicPracticeScreen(
                         ) {
                             Column(
                                 modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(
-                                    text = "2. SELECT THEMA ($selectedLevel ONLY)",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = DuoGray
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "2. SELECT THEMA ($selectedLevel)",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = DuoGray
+                                    )
+                                    if (validThemas.isNotEmpty()) {
+                                        Text(
+                                            text = "${validThemas.size} ${if (validThemas.size == 1) "Thema" else "Themen"}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = DuoGray
+                                        )
+                                    }
+                                }
+
                                 if (validThemas.isEmpty()) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(vertical = 12.dp),
+                                            .padding(vertical = 8.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
                                             text = "No Themen found for Level $selectedLevel yet.",
@@ -308,80 +325,20 @@ fun TopicPracticeScreen(
                                             color = if (isDark) DuoDarkText else DuoSlate
                                         )
                                         Text(
-                                            text = "Use Mix Import in Vocabulary Manager to create a Thema batch for $selectedLevel.",
+                                            text = "Create a Thema below or use Mix Import.",
                                             fontSize = 11.sp,
                                             color = DuoGray
                                         )
                                     }
                                 } else {
-                                    validThemas.forEach { entry ->
-                                        val isSelected = selectedThemaId == entry.thema.themaId
-                                        val numStr = formatSerialNumber(entry.thema.themaNumber)
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(
-                                                    if (isSelected) DuoBlue.copy(alpha = 0.14f)
-                                                    else (if (isDark) DuoDarkSurface else Color.White)
-                                                )
-                                                .border(
-                                                    width = if (isSelected) 2.dp else 1.dp,
-                                                    color = if (isSelected) DuoBlue else (if (isDark) DuoDarkBorder else DuoLightGray),
-                                                    shape = RoundedCornerShape(12.dp)
-                                                )
-                                                .clickable { selectedThemaId = entry.thema.themaId }
-                                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                                .testTag("topic_thema_card_${entry.thema.cefrLevel}_$numStr"),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Surface(
-                                                    color = if (isSelected) DuoBlue else DuoGreen.copy(alpha = 0.16f),
-                                                    shape = RoundedCornerShape(8.dp)
-                                                ) {
-                                                    Text(
-                                                        text = "Thema $numStr",
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Black,
-                                                        color = if (isSelected) Color.White else DuoGreenDark,
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                    )
-                                                }
-                                                Spacer(modifier = Modifier.width(10.dp))
-                                                Column {
-                                                    Text(
-                                                        text = entry.thema.themaName,
-                                                        fontWeight = FontWeight.Black,
-                                                        fontSize = 14.sp,
-                                                        color = if (isDark) Color.White else DuoSlate
-                                                    )
-                                                    Text(
-                                                        text = "${entry.wordCount} words • ${entry.thema.cefrLevel}",
-                                                        fontSize = 11.sp,
-                                                        color = DuoGray
-                                                    )
-                                                }
-                                            }
-                                            IconButton(
-                                                onClick = { themaToDelete = entry.thema },
-                                                modifier = Modifier
-                                                    .size(34.dp)
-                                                    .testTag("delete_thema_btn_${entry.thema.cefrLevel}_$numStr")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.DeleteOutline,
-                                                    contentDescription = "Remove Thema grouping",
-                                                    tint = DuoRed,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                        }
-                                    }
+                                    CompactThemaSelectorField(
+                                        selectedEntry = selectedThemaEntry,
+                                        totalCount = validThemas.size,
+                                        isDark = isDark,
+                                        onOpenSelector = { showThemaSelectorSheet = true },
+                                        onEditThema = { entry -> themaToEdit = entry },
+                                        onDeleteThema = { entry -> themaToDelete = entry }
+                                    )
                                 }
 
                                 if (createThemaSuccessMessage != null) {
@@ -976,44 +933,67 @@ fun TopicPracticeScreen(
         }
     }
 
-    // Safe Thema Deletion Dialog
-    if (themaToDelete != null) {
-        val target = themaToDelete!!
-        AlertDialog(
-            onDismissRequest = { themaToDelete = null },
-            containerColor = if (isDark) DuoDarkCard else DuoSoftGray,
-            shape = RoundedCornerShape(20.dp),
-            title = {
-                Text(
-                    text = "Delete Thema Grouping?",
-                    fontWeight = FontWeight.Black,
-                    color = if (isDark) Color.White else DuoSlate
-                )
+    // Searchable Compact Thema Selector Sheet
+    if (showThemaSelectorSheet) {
+        ThemaSelectorBottomSheet(
+            selectedLevel = selectedLevel,
+            validThemas = validThemas,
+            selectedThemaId = selectedThemaId,
+            isDark = isDark,
+            onDismiss = { showThemaSelectorSheet = false },
+            onSelectThema = { entry ->
+                selectedThemaId = entry.thema.themaId
+                createThemaSuccessMessage = null
+                showThemaSelectorSheet = false
             },
-            text = {
-                Text(
-                    text = "Remove Thema ${formatSerialNumber(target.themaNumber)} (${target.themaName}) from Level ${target.cefrLevel}?\n\nYour vocabulary words, Learned Vocabulary serial numbering, and Existing Practice data will stay completely intact.",
-                    fontSize = 13.sp,
-                    color = if (isDark) DuoDarkText else DuoSlate
-                )
+            onEditThema = { entry ->
+                showThemaSelectorSheet = false
+                themaToEdit = entry
             },
-            dismissButton = {
-                TextButton(onClick = { themaToDelete = null }) {
-                    Text("Cancel", fontWeight = FontWeight.Bold)
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.deleteThemaSafely(target)
-                        themaToDelete = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = DuoRed),
-                    modifier = Modifier.testTag("confirm_delete_thema_btn")
-                ) {
-                    Text("Delete Thema", fontWeight = FontWeight.Black, color = Color.White)
-                }
+            onDeleteThema = { entry ->
+                showThemaSelectorSheet = false
+                themaToDelete = entry
             }
+        )
+    }
+
+    // Edit Thema Name Dialog (resolved against live validThemas by stable themaId)
+    val editTarget = themaToEdit?.let { snapshot ->
+        validThemas.firstOrNull { it.thema.themaId == snapshot.thema.themaId } ?: snapshot
+    }
+    if (editTarget != null) {
+        EditThemaNameDialog(
+            target = editTarget,
+            allThemas = allThemas,
+            isDark = isDark,
+            onSave = { thema, newName, onResult ->
+                viewModel.renameThemaSafely(thema, newName, onResult)
+            },
+            onSuccess = { res ->
+                val updated = res.updatedThema
+                if (updated != null) {
+                    createThemaSuccessMessage =
+                        "✓ Renamed ${updated.cefrLevel} — Thema ${formatSerialNumber(updated.themaNumber)}: ${updated.themaName}"
+                }
+                themaToEdit = null
+            },
+            onDismiss = { themaToEdit = null }
+        )
+    }
+
+    // Safe Thema Deletion Dialog (resolved against live validThemas by stable themaId)
+    val deleteTarget = themaToDelete?.let { snapshot ->
+        validThemas.firstOrNull { it.thema.themaId == snapshot.thema.themaId } ?: snapshot
+    }
+    if (deleteTarget != null) {
+        DeleteThemaConfirmDialog(
+            target = deleteTarget,
+            isDark = isDark,
+            onConfirm = {
+                viewModel.deleteThemaSafely(deleteTarget.thema)
+                themaToDelete = null
+            },
+            onDismiss = { themaToDelete = null }
         )
     }
 }

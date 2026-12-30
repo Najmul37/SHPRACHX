@@ -73,7 +73,7 @@ object TopicPracticeEngine {
 
         return allThemas
             .filter { !it.isDeleted && it.cefrLevel.equals(level, ignoreCase = true) }
-            .sortedWith(compareBy<ThemaEntity> { it.themaNumber }.thenBy { it.createdAt })
+            .sortedWith(compareBy<ThemaEntity> { it.themaNumber }.thenBy { it.createdAt }.thenBy { it.themaId })
             .mapNotNull { thema ->
                 val linkedIds = activeIdsByThema[thema.themaId].orEmpty()
                 val count = activeVocab.count { vocab ->

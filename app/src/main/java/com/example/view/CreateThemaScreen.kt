@@ -56,10 +56,7 @@ fun CreateThemaFromVocabPane(
     val cleanLevel = remember(selectedLevel) { selectedLevel.trim().uppercase() }
 
     val previewNextThemaNumber = remember(allThemas, cleanLevel) {
-        val maxNum = allThemas
-            .filter { it.cefrLevel.equals(cleanLevel, ignoreCase = true) }
-            .maxOfOrNull { it.themaNumber } ?: 0
-        maxNum + 1
+        ThemaCreatorEngine.computeNextThemaNumber(allThemas, cleanLevel)
     }
 
     val partition = remember(allVocab, allThemas, allLinks, cleanLevel) {
